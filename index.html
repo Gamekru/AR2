@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AR Math Hero: รวมพลังบวกเลข ป.2</title>
+    
+    <!-- Google Fonts: Prompt -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- MediaPipe Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --primary: #4F46E5;
+            --secondary: #EC4899;
+            --success: #10B981;
+            --danger: #EF4444;
+            --bg-glass: rgba(255, 255, 255, 0.2);
+            --border-glass: rgba(255, 255, 255, 0.3);
+        }
+
+        body {
+            font-family: 'Prompt', sans-serif;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            color: white;
+            user-select: none;
+        }
+
+        /* Glassmorphism Styles */
+        .glass-panel {
+            background: var(--bg-glass);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--border-glass);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+            border-radius: 24px;
+        }
+
+        .glass-btn {
+            background: rgba(255, 255, 255, 0.25);
+            backdrop-filter: blur(4px);
+            border: 1px solid rgba(255,255,255,0.4);
+            border-radius: 9999px;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        
+        .glass-btn:hover {
+            background: rgba(255, 255, 255, 0.4);
+            transform: translateY(-2px);
+            box-shadow: 0 6px 12px rgba(0,0,0,0.2);
+        }
+
+        .glass-btn:active {
+            transform: translateY(0);
+        }
+
+        /* Canvas and Video positioning */
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        #input_video {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            z-index: 1;
+        }
+
+        #output_canvas {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            z-index: 2;
+            pointer-events: none; /* Let clicks pass through if needed */
+        }
+
+        /* UI Overlays */
+        .ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            pointer-events: none; /* Only inner elements should be clickable */
+        }
+
+        .ui-content {
+            pointer-events: auto;
+        }
+
+        .screen {
+            display: none;
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 20;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(5px);
+        }
+
+        .screen.active {
+            display: flex;
+        }
+
+        /* Animations */
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+            100% { transform: translateY(0px); }
+        }
+
+        .floating {
+            animation: float 3s ease-in-out infinite;
+        }
+
+        @keyframes popIn {
+            0% { transform: scale(0.5); opacity: 0; }
+            70% { transform: scale(1.1); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+
+        .pop-in {
+            animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+        
+        .level-btn {
+            width: 60px;
+            height: 60px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 1.5rem;
+            font-weight: bold;
+            margin: 10px;
+            border-radius: 15px;
+            cursor: pointer;
+        }
+
+        .level-btn.locked {
+            background: rgba(100, 100, 100, 0.5);
+            cursor: not-allowed;
+            color: #ccc;
+        }
+
+        #hud {
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 20px;
+            z-index: 15;
+            justify-content: space-between;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <!-- AR Camera Layers -->
+        <video id="input_video" autoplay playsinline></video>
+        <canvas id="output_canvas"></canvas>
+
+        <!-- Heads Up Display (HUD) during gameplay -->
+        <div id="hud" class="flex-row">
+            <div class="glass-panel px-4 py-2 flex items-center gap-4">
+                <div class="text-xl font-bold text-yellow-300">ด่าน: <span id="hud-level">1</span></div>
+                <div class="text-xl font-bold text-green-300">คะแนน: <span id="hud-score">0</span></div>
+            </div>
+            <div class="glass-panel px-4 py-2 flex items-center gap-4">
+                <div class="text-xl font-bold text-red-400">❤ <span id="hud-life">3</span></div>
+                <div class="text-xl font-bold text-blue-300">เวลา: <span id="hud-time">60</span>s</div>
+            </div>
+        </div>
+
+        <!-- SCREEN: Loading -->
+        <div id="screen-loading" class="screen active flex-col">
+            <div class="glass-panel p-8 text-center flex flex-col items-center">
+                <div class="w-16 h-16 border-4 border-t-blue-500 border-white rounded-full animate-spin mb-4"></div>
+                <h2 class="text-2xl font-bold">กำลังโหลดระบบ AR...</h2>
+                <p class="text-sm mt-2 text-gray-300">กรุณาอนุญาตการใช้งานกล้อง</p>
+            </div>
+        </div>
+
+        <!-- SCREEN: Home -->
+        <div id="screen-home" class="screen flex-col ui-content">
+            <div class="glass-panel p-10 max-w-lg w-full text-center pop-in flex flex-col items-center">
+                <div class="text-6xl mb-4 floating">🧮</div>
+                <h1 class="text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 to-orange-400 mb-2">AR Math Hero</h1>
+                <p class="text-xl mb-8">รวมพลังบวกเลข ป.2</p>
+                
+                <button onclick="uiManager.showScreen('screen-levels')" class="glass-btn px-8 py-4 text-2xl font-bold w-full mb-4 text-white bg-blue-600 hover:bg-blue-500">
+                    ▶ เริ่มเล่นเกม
+                </button>
+                <button onclick="uiManager.showHowToPlay()" class="glass-btn px-6 py-3 text-lg w-full mb-4">
+                    📖 วิธีเล่น
+                </button>
+            </div>
+        </div>
+
+        <!-- SCREEN: Level Select -->
+        <div id="screen-levels" class="screen flex-col ui-content">
+            <div class="glass-panel p-8 max-w-2xl w-full text-center pop-in">
+                <h2 class="text-3xl font-bold mb-6">เลือกด่าน</h2>
+                <div class="flex flex-wrap justify-center" id="level-grid">
+                    <!-- Levels generated by JS -->
+                </div>
+                <button onclick="uiManager.showScreen('screen-home')" class="glass-btn px-6 py-2 mt-8">กลับหน้าหลัก</button>
+            </div>
+        </div>
+
+        <!-- SCREEN: Feedback (Explanation) -->
+        <div id="screen-feedback" class="screen flex-col ui-content" style="background: rgba(0,0,0,0.8);">
+            <div id="feedback-panel" class="glass-panel p-8 max-w-md w-full text-center pop-in">
+                <h2 id="feedback-title" class="text-4xl font-bold mb-4">ยอดเยี่ยม!</h2>
+                <div id="feedback-icon" class="text-6xl mb-4">✅</div>
+                <p id="feedback-text" class="text-xl mb-6">คำอธิบาย...</p>
+                <button id="btn-next-question" class="glass-btn px-8 py-3 text-xl font-bold bg-green-500 hover:bg-green-400 text-white w-full">
+                    ทำข้อต่อไป ➔
+                </button>
+            </div>
+        </div>
+
+        <!-- SCREEN: Summary -->
+        <div id="screen-summary" class="screen flex-col ui-content">
+            <div class="glass-panel p-10 max-w-md w-full text-center pop-in">
+                <h2 class="text-4xl font-bold mb-2">สรุปผลการเรียนรู้</h2>
+                <p id="summary-level" class="text-lg text-gray-300 mb-6">ด่านที่ 1</p>
+                
+                <div class="text-5xl mb-4" id="summary-stars">⭐⭐⭐</div>
+                
+                <div class="bg-black bg-opacity-30 rounded-xl p-4 mb-6">
+                    <p class="text-xl">คะแนน: <span id="summary-score" class="font-bold text-yellow-300">0</span></p>
+                    <p class="text-md">ตอบถูก: <span id="summary-correct" class="text-green-400">0</span> / 5</p>
+                </div>
+
+                <div class="flex gap-4 justify-center">
+                    <button onclick="uiManager.showScreen('screen-levels')" class="glass-btn px-6 py-3">เลือกด่าน</button>
+                    <button onclick="gameManager.retryLevel()" class="glass-btn px-6 py-3 bg-blue-500 hover:bg-blue-400">เล่นซ้ำ</button>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Modal: How to Play -->
+        <div id="modal-howto" class="screen flex-col ui-content z-50">
+            <div class="glass-panel p-8 max-w-md w-full pop-in relative">
+                <h2 class="text-2xl font-bold mb-4 text-center">วิธีเล่น</h2>
+                <ul class="text-lg space-y-3 list-disc pl-5">
+                    <li>เกมจะแสดงโจทย์การบวกเลขบนหน้าจอ</li>
+                    <li>ใช้ <b>กล้องเว็บแคม</b> เพื่อตรวจจับมือของคุณ</li>
+                    <li>ขยับมือให้ <b>ปลายนิ้วชี้</b> ไปแตะที่ฟองสบู่คำตอบที่ถูกต้อง</li>
+                    <li>แตะค้างไว้เล็กน้อยให้ฟองสบู่แตก</li>
+                    <li>ตอบถูกได้คะแนน ตอบผิดเสียหัวใจ</li>
+                </ul>
+                <button onclick="document.getElementById('modal-howto').classList.remove('active')" class="glass-btn px-4 py-2 mt-6 w-full bg-red-500 hover:bg-red-400 text-white">ปิด</button>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // Simple Audio Synthesizer to avoid external assets
+        class AudioSys {
+            constructor() {
+                this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                this.enabled = true;
+            }
+
+            playTone(freq, type, duration, vol=0.1) {
+                if(!this.enabled) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + duration);
+            }
+
+            click() { this.playTone(600, 'sine', 0.1); }
+            hover() { this.playTone(400, 'sine', 0.05, 0.05); }
+            correct() {
+                this.playTone(523.25, 'sine', 0.1, 0.1); // C5
+                setTimeout(() => this.playTone(659.25, 'sine', 0.2, 0.1), 100); // E5
+                setTimeout(() => this.playTone(783.99, 'sine', 0.4, 0.1), 200); // G5
+            }
+            wrong() {
+                this.playTone(300, 'sawtooth', 0.3, 0.1);
+                setTimeout(() => this.playTone(250, 'sawtooth', 0.4, 0.1), 150);
+            }
+            pop() {
+                this.playTone(800, 'sine', 0.1, 0.1);
+            }
+            win() {
+                let note = 400;
+                for(let i=0; i<5; i++){
+                    setTimeout(() => this.playTone(note, 'square', 0.2, 0.05), i*150);
+                    note += 50;
+                }
+            }
+        }
+        const audio = new AudioSys();
+
+        // Bind audio to buttons globally
+        document.addEventListener('click', (e) => {
+            if(e.target.tagName === 'BUTTON' || e.target.closest('.glass-btn') || e.target.closest('.level-btn')) {
+                audio.click();
+                if(audio.ctx.state === 'suspended') audio.ctx.resume(); // Ensure audio context starts
+            }
+        });
+
+        const LEVEL_DATA = [
+            { id: 1, name: "บวกหลักเดียว", desc: "เลข 1 หลัก + 1 หลัก", min: 1, max: 9, carry: false, numQuestions: 5, targetTime: 30 },
+            { id: 2, name: "บวกเต็มสิบ", desc: "เลขเต็มสิบ + หลักเดียว", isTens: true, min: 1, max: 9, numQuestions: 5, targetTime: 30 },
+            { id: 3, name: "สองหลักง่ายๆ", desc: "2 หลัก + 1 หลัก (ไม่มีทด)", min: 11, max: 89, maxAdd: 9, carry: false, numQuestions: 5, targetTime: 40 },
+            { id: 4, name: "รวมสิบ", desc: "เลขเต็มสิบ + เลขเต็มสิบ", isTensBoth: true, numQuestions: 5, targetTime: 30 },
+            { id: 5, name: "เริ่มมีทด", desc: "2 หลัก + 1 หลัก (มีทด)", min: 11, max: 89, maxAdd: 9, carry: true, numQuestions: 5, targetTime: 45 },
+            { id: 6, name: "บวกสองหลัก", desc: "2 หลัก + 2 หลัก (ไม่มีทด)", min: 11, max: 88, carry: false, twoDigit: true, numQuestions: 5, targetTime: 50 },
+            { id: 7, name: "รวมไม่เกิน 50", desc: "2 หลัก + 2 หลัก (มีทด) ผลลัพธ์ < 50", sumLimit: 50, carry: true, twoDigit: true, numQuestions: 5, targetTime: 55 },
+            { id: 8, name: "รวมไม่เกิน 80", desc: "2 หลัก + 2 หลัก (มีทด) ผลลัพธ์ < 80", sumLimit: 80, carry: true, twoDigit: true, numQuestions: 5, targetTime: 60 },
+            { id: 9, name: "ท้าทาย 100", desc: "2 หลัก + 2 หลัก (มีทด) ผลลัพธ์ < 100", sumLimit: 99, carry: true, twoDigit: true, numQuestions: 5, targetTime: 60 },
+            { id: 10, name: "ยอดมนุษย์", desc: "รวมมิตร (จำกัดเวลา)", mixed: true, numQuestions: 8, targetTime: 60 }
+        ];
+
+        class MathLogic {
+            static generateQuestion(levelId) {
+                const config = LEVEL_DATA.find(l => l.id === levelId);
+                let num1, num2, ans;
+                
+                // Helper to get random int
+                const r = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+                let valid = false;
+                while(!valid) {
+                    if (config.mixed) {
+                        num1 = r(11, 89);
+                        num2 = r(1, 100 - num1);
+                    } else if (config.isTens) {
+                        num1 = r(1, 9) * 10;
+                        num2 = r(1, 9);
+                    } else if (config.isTensBoth) {
+                        num1 = r(1, 8) * 10;
+                        num2 = r(1, 9 - (num1/10)) * 10;
+                    } else if (config.twoDigit) {
+                        num1 = r(11, 89);
+                        num2 = r(11, 89);
+                    } else {
+                        num1 = r(config.min, config.max);
+                        num2 = r(1, config.maxAdd || 9);
+                    }
+
+                    ans = num1 + num2;
+
+                    // Apply constraints
+                    if(ans > 100) continue;
+                    if(config.sumLimit && ans > config.sumLimit) continue;
+                    
+                    let n1u = num1 % 10;
+                    let n2u = num2 % 10;
+                    let isCarry = (n1u + n2u) >= 10;
+
+                    if(config.carry !== undefined) {
+                        if(config.carry && !isCarry) continue;
+                        if(!config.carry && isCarry) continue;
+                    }
+
+                    valid = true;
+                }
+
+                // Generate choices
+                let choices = [ans];
+                while(choices.length < 3) {
+                    let wrong;
+                    let errorType = r(1, 3);
+                    if(errorType === 1) wrong = ans + r(1, 5); // Off by small amount
+                    else if (errorType === 2) wrong = ans - r(1, 5);
+                    else wrong = ans + 10; // Off by ten
+
+                    if(wrong > 0 && wrong <= 100 && !choices.includes(wrong)) {
+                        choices.push(wrong);
+                    }
+                }
+                
+                // Shuffle choices
+                choices.sort(() => Math.random() - 0.5);
+
+                // Generate explanation
+                let n1u = num1 % 10; let n1t = Math.floor(num1/10);
+                let n2u = num2 % 10; let n2t = Math.floor(num2/10);
+                let explanation = "";
+
+                if(num1 < 10 && num2 < 10) {
+                    explanation = `การบวกเลขหลักเดียว ${num1} + ${num2} ได้เท่ากับ ${ans}`;
+                } else if(n1u + n2u >= 10) {
+                    explanation = `หลักหน่วย: ${n1u} + ${n2u} = ${n1u+n2u} (ต้องทด 1 ไปหลักสิบ)<br>หลักสิบ: ${n1t*10} + ${n2t*10} + ทด 10 = ${ans - (n1u+n2u-10)}`;
+                } else {
+                    explanation = `หลักหน่วยบวกกัน: ${n1u} + ${n2u} = ${n1u+n2u}<br>หลักสิบบวกกัน: ${n1t*10} + ${n2t*10} = ${(n1t+n2t)*10}<br>รวมเป็น ${ans}`;
+                }
+
+                return { q: `${num1} + ${num2}`, ans: ans, choices: choices, exp: explanation };
+            }
+        }
+
+        const uiManager = {
+            screens: ['screen-loading', 'screen-home', 'screen-levels', 'screen-feedback', 'screen-summary'],
+            unlockedLevel: 1, // Store progress
+
+            showScreen: function(id) {
+                this.screens.forEach(s => document.getElementById(s).classList.remove('active'));
+                const el = document.getElementById(id);
+                if(el) {
+                    el.classList.add('active');
+                    // Special logic on show
+                    if(id === 'screen-home') document.getElementById('hud').style.display = 'none';
+                    if(id === 'screen-levels') {
+                        document.getElementById('hud').style.display = 'none';
+                        this.renderLevelGrid();
+                    }
+                }
+            },
+            showHowToPlay: function() {
+                document.getElementById('modal-howto').classList.add('active');
+            },
+            renderLevelGrid: function() {
+                const grid = document.getElementById('level-grid');
+                grid.innerHTML = '';
+                LEVEL_DATA.forEach(level => {
+                    const btn = document.createElement('div');
+                    const isLocked = level.id > this.unlockedLevel;
+                    btn.className = `level-btn glass-btn ${isLocked ? 'locked' : 'bg-white bg-opacity-20 hover:bg-opacity-40'}`;
+                    btn.innerHTML = isLocked ? '🔒' : level.id;
+                    
+                    if(!isLocked) {
+                        btn.onclick = () => gameManager.startLevel(level.id);
+                        btn.title = level.name + "\n" + level.desc;
+                    }
+                    grid.appendChild(btn);
+                });
+            },
+            updateHUD: function(level, score, life, time) {
+                document.getElementById('hud-level').innerText = level;
+                document.getElementById('hud-score').innerText = score;
+                document.getElementById('hud-life').innerText = life;
+                document.getElementById('hud-time').innerText = time;
+            }
+        };
+
+        const canvas = document.getElementById('output_canvas');
+        const ctx = canvas.getContext('2d');
+        let gameWidth, gameHeight;
+
+        function resizeCanvas() {
+            gameWidth = window.innerWidth;
+            gameHeight = window.innerHeight;
+            canvas.width = gameWidth;
+            canvas.height = gameHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x; this.y = y;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.life = 1.0;
+                this.color = color;
+                this.size = Math.random() * 5 + 2;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= 0.02;
+            }
+            draw(ctx) {
+                ctx.globalAlpha = Math.max(0, this.life);
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI*2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        const gameManager = {
+            state: 'menu', // menu, playing, feedback, gameover
+            currentLevel: 1,
+            questionIdx: 0,
+            score: 0,
+            life: 3,
+            time: 60,
+            lastTime: 0,
+            questionData: null,
+            bubbles: [],
+            particles: [],
+            fingerPos: { x: -100, y: -100 },
+            hoveringBubble: null,
+            hoverTimer: 0,
+            requiredHoverTime: 0.5, // seconds to pop
+
+            startLevel: function(levelId) {
+                this.currentLevel = levelId;
+                const config = LEVEL_DATA.find(l => l.id === levelId);
+                this.score = 0;
+                this.life = 3;
+                this.time = config.targetTime;
+                this.questionIdx = 0;
+                this.particles = [];
+                
+                uiManager.showScreen(''); // Hide all screens to show canvas
+                document.getElementById('hud').style.display = 'flex';
+                uiManager.updateHUD(this.currentLevel, this.score, this.life, this.time);
+                
+                this.state = 'playing';
+                this.lastTime = performance.now();
+                this.nextQuestion();
+                audio.playTone(400, 'sine', 0.2);
+            },
+
+            retryLevel: function() {
+                this.startLevel(this.currentLevel);
+            },
+
+            nextQuestion: function() {
+                const config = LEVEL_DATA.find(l => l.id === this.currentLevel);
+                if(this.questionIdx >= config.numQuestions) {
+                    this.endLevel(true);
+                    return;
+                }
+                
+                this.questionData = MathLogic.generateQuestion(this.currentLevel);
+                this.spawnBubbles();
+                this.state = 'playing';
+                this.questionIdx++;
+            },
+
+            spawnBubbles: function() {
+                this.bubbles = [];
+                const padding = 100;
+                const widthStep = gameWidth / 3;
+                
+                // Position 3 bubbles evenly at bottom half
+                this.questionData.choices.forEach((choice, index) => {
+                    this.bubbles.push({
+                        val: choice,
+                        x: (widthStep * index) + (widthStep/2),
+                        y: gameHeight - 150 + (Math.random()*40 - 20), // slight random y
+                        radius: Math.min(gameWidth, gameHeight) * 0.12, // Responsive size
+                        color: ['#EC4899', '#3B82F6', '#10B981'][index % 3],
+                        scale: 1,
+                        popped: false
+                    });
+                });
+            },
+
+            createExplosion: function(x, y, color) {
+                for(let i=0; i<30; i++) {
+                    this.particles.push(new Particle(x, y, color));
+                }
+            },
+
+            handleAnswer: function(selectedBubble) {
+                if(this.state !== 'playing') return;
+                this.state = 'feedback';
+                selectedBubble.popped = true;
+                this.createExplosion(selectedBubble.x, selectedBubble.y, selectedBubble.color);
+                
+                const isCorrect = selectedBubble.val === this.questionData.ans;
+                const fbTitle = document.getElementById('feedback-title');
+                const fbIcon = document.getElementById('feedback-icon');
+                const fbText = document.getElementById('feedback-text');
+                const fbPanel = document.getElementById('feedback-panel');
+
+                if(isCorrect) {
+                    audio.correct();
+                    this.score += 10;
+                    fbTitle.innerText = "ถูกต้อง!";
+                    fbTitle.className = "text-4xl font-bold mb-4 text-green-400";
+                    fbIcon.innerText = "⭐";
+                    fbPanel.style.border = "2px solid #10B981";
+                } else {
+                    audio.wrong();
+                    this.life--;
+                    fbTitle.innerText = "ยังไม่ถูกนะ";
+                    fbTitle.className = "text-4xl font-bold mb-4 text-red-400";
+                    fbIcon.innerText = "❌";
+                    fbPanel.style.border = "2px solid #EF4444";
+                }
+
+                fbText.innerHTML = `<b>${this.questionData.q} = ${this.questionData.ans}</b><br><br><span class="text-sm">${this.questionData.exp}</span>`;
+                uiManager.updateHUD(this.currentLevel, this.score, this.life, this.time);
+
+                setTimeout(() => {
+                    uiManager.showScreen('screen-feedback');
+                    
+                    document.getElementById('btn-next-question').onclick = () => {
+                        uiManager.showScreen(''); // Hide
+                        if(this.life <= 0) {
+                            this.endLevel(false);
+                        } else {
+                            this.nextQuestion();
+                        }
+                    };
+                }, 800); // Wait for explosion animation
+            },
+
+            endLevel: function(isWin) {
+                this.state = 'gameover';
+                document.getElementById('hud').style.display = 'none';
+                
+                const config = LEVEL_DATA.find(l => l.id === this.currentLevel);
+                
+                let stars = 0;
+                if(isWin) {
+                    audio.win();
+                    stars = 3;
+                    if(this.life === 2) stars = 2;
+                    if(this.life === 1) stars = 1;
+                    
+                    if(this.currentLevel === uiManager.unlockedLevel && this.currentLevel < LEVEL_DATA.length) {
+                        uiManager.unlockedLevel++;
+                    }
+                } else {
+                    audio.playTone(200, 'sawtooth', 1.0); // lose sound
+                }
+
+                document.getElementById('summary-level').innerText = `ด่านที่ ${this.currentLevel} : ${config.name}`;
+                document.getElementById('summary-score').innerText = this.score;
+                document.getElementById('summary-correct').innerText = this.questionIdx - (3 - this.life);
+                
+                let starStr = "";
+                for(let i=0; i<3; i++) starStr += (i<stars) ? "⭐" : "⬛";
+                document.getElementById('summary-stars').innerText = starStr;
+
+                uiManager.showScreen('screen-summary');
+            },
+
+            update: function(dt) {
+                if(this.state !== 'playing') return;
+
+                // Timer
+                this.time -= dt;
+                if(this.time <= 0) {
+                    this.time = 0;
+                    this.life = 0; // Time out = lose
+                    this.endLevel(false);
+                }
+                
+                // Update UI text occasionally (every sec)
+                if(Math.floor(this.time) !== Math.floor(this.time + dt)) {
+                     document.getElementById('hud-time').innerText = Math.floor(this.time);
+                     if(this.time <= 10) audio.playTone(800, 'square', 0.05, 0.05); // tick
+                }
+
+                // Check Hand Collision
+                let hoveringAny = false;
+                
+                if (this.fingerPos.x > 0 && this.fingerPos.y > 0) {
+                    for(let b of this.bubbles) {
+                        if(b.popped) continue;
+                        const dx = this.fingerPos.x - b.x;
+                        const dy = this.fingerPos.y - b.y;
+                        const dist = Math.sqrt(dx*dx + dy*dy);
+                        
+                        if(dist < b.radius) {
+                            hoveringAny = true;
+                            if(this.hoveringBubble !== b) {
+                                this.hoveringBubble = b;
+                                this.hoverTimer = 0;
+                                audio.hover();
+                            }
+                            
+                            this.hoverTimer += dt;
+                            b.scale = 1 + (this.hoverTimer / this.requiredHoverTime) * 0.2; // Bulge effect
+
+                            if(this.hoverTimer >= this.requiredHoverTime) {
+                                this.handleAnswer(b);
+                                audio.pop();
+                            }
+                            break; // only hover one at a time
+                        }
+                    }
+                }
+
+                if(!hoveringAny) {
+                    this.hoveringBubble = null;
+                    this.hoverTimer = 0;
+                    this.bubbles.forEach(b => b.scale = 1);
+                }
+
+                // Update particles
+                for(let i=this.particles.length-1; i>=0; i--) {
+                    this.particles[i].update();
+                    if(this.particles[i].life <= 0) this.particles.splice(i, 1);
+                }
+            },
+
+            draw: function(ctx) {
+                if(this.state === 'menu') return;
+
+                // 1. Draw Question Banner at Top
+                if(this.state === 'playing' && this.questionData) {
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+                    ctx.beginPath();
+                    ctx.roundRect(gameWidth/2 - 200, 80, 400, 100, 20);
+                    ctx.fill();
+                    ctx.strokeStyle = '#4F46E5';
+                    ctx.lineWidth = 4;
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#1e3c72';
+                    ctx.font = 'bold 50px Prompt';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(`${this.questionData.q} = ?`, gameWidth/2, 130);
+                }
+
+                // 2. Draw Answer Bubbles
+                this.bubbles.forEach(b => {
+                    if(b.popped) return;
+                    
+                    // Shadow
+                    ctx.beginPath();
+                    ctx.arc(b.x, b.y + 10, b.radius * b.scale, 0, Math.PI*2);
+                    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+                    ctx.fill();
+
+                    // Bubble
+                    ctx.beginPath();
+                    ctx.arc(b.x, b.y, b.radius * b.scale, 0, Math.PI*2);
+                    const grad = ctx.createRadialGradient(b.x - b.radius/3, b.y - b.radius/3, b.radius/4, b.x, b.y, b.radius);
+                    grad.addColorStop(0, '#ffffff');
+                    grad.addColorStop(0.3, b.color);
+                    grad.addColorStop(1, '#000000');
+                    ctx.fillStyle = grad;
+                    ctx.fill();
+                    
+                    // Highlight (Glass effect on bubble)
+                    ctx.beginPath();
+                    ctx.arc(b.x, b.y - b.radius*0.4, b.radius*0.4, 0, Math.PI*2);
+                    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+                    ctx.fill();
+
+                    // Text
+                    ctx.fillStyle = 'white';
+                    ctx.font = 'bold 40px Prompt';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(b.val, b.x, b.y);
+
+                    // Loading ring if hovering
+                    if(this.hoveringBubble === b) {
+                        ctx.beginPath();
+                        ctx.arc(b.x, b.y, b.radius * b.scale + 10, -Math.PI/2, (-Math.PI/2) + (Math.PI*2 * (this.hoverTimer/this.requiredHoverTime)));
+                        ctx.strokeStyle = '#FCD34D';
+                        ctx.lineWidth = 8;
+                        ctx.stroke();
+                    }
+                });
+
+                // 3. Draw Particles
+                this.particles.forEach(p => p.draw(ctx));
+
+                // 4. Draw Cursor (Finger) Indicator
+                if (this.fingerPos.x > 0 && this.fingerPos.y > 0) {
+                    ctx.beginPath();
+                    ctx.arc(this.fingerPos.x, this.fingerPos.y, 15, 0, Math.PI*2);
+                    ctx.fillStyle = 'rgba(255, 255, 0, 0.5)';
+                    ctx.fill();
+                    ctx.strokeStyle = 'white';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                    
+                    // Crosshair inner
+                    ctx.beginPath();
+                    ctx.arc(this.fingerPos.x, this.fingerPos.y, 4, 0, Math.PI*2);
+                    ctx.fillStyle = 'red';
+                    ctx.fill();
+                }
+            }
+        };
+
+        const videoElement = document.getElementById('input_video');
+        let camera = null;
+        let hands = null;
+
+        async function initMediaPipe() {
+            try {
+                hands = new Hands({locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+                }});
+                
+                hands.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 0, // Faster on mobile
+                    minDetectionConfidence: 0.6,
+                    minTrackingConfidence: 0.6
+                });
+
+                hands.onResults(onResults);
+
+                camera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        await hands.send({image: videoElement});
+                    },
+                    width: 640,
+                    height: 480,
+                    facingMode: 'user' // Front camera
+                });
+
+                await camera.start();
+                
+                // Camera ready, hide loading, show home
+                uiManager.showScreen('screen-home');
+                
+                // Start game loop
+                requestAnimationFrame(gameLoop);
+
+            } catch (error) {
+                console.error("Camera/MediaPipe Error:", error);
+                document.getElementById('screen-loading').innerHTML = `
+                    <div class="glass-panel p-8 text-center text-red-500">
+                        <h2 class="text-2xl font-bold mb-2">เกิดข้อผิดพลาด</h2>
+                        <p>ไม่สามารถเข้าถึงกล้องได้ หรือโหลดโมเดลไม่สำเร็จ<br>โปรดตรวจสอบการอนุญาตใช้งานกล้อง</p>
+                    </div>
+                `;
+            }
+        }
+
+        // Handle results from MediaPipe
+        function onResults(results) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Note: We don't draw the raw image onto canvas because we set the video 
+            // behind the canvas in HTML for better performance. 
+            // We just draw the AR elements on the transparent canvas.
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // Optional: Draw skeleton for debugging/feedback
+                /*
+                drawConnectors(ctx, landmarks, HAND_CONNECTIONS, {color: '#00FF00', lineWidth: 2});
+                drawLandmarks(ctx, landmarks, {color: '#FF0000', lineWidth: 1, radius: 2});
+                */
+
+                // Get index finger tip (landmark 8)
+                const indexTip = landmarks[8];
+                
+                // Map normalized coordinates (0-1) to canvas pixel size
+                // กล้องและ Canvas อยู่ในโหมดปกติ ไม่มีการกลับด้าน จึงใช้พิกัดได้ตรงๆ
+                let mappedX = indexTip.x * canvas.width;
+                let mappedY = indexTip.y * canvas.height;
+
+                // Update game manager finger position
+                gameManager.fingerPos = { x: mappedX, y: mappedY };
+            } else {
+                gameManager.fingerPos = { x: -100, y: -100 };
+            }
+
+            // Draw game elements on top
+            gameManager.draw(ctx);
+        }
+
+        let lastTimestamp = 0;
+        function gameLoop(timestamp) {
+            if(!lastTimestamp) lastTimestamp = timestamp;
+            const dt = (timestamp - lastTimestamp) / 1000; // Delta time in seconds
+            lastTimestamp = timestamp;
+
+            gameManager.update(dt);
+            
+            // Note: drawing is handled inside onResults to sync with camera frame rate,
+            // but we can force redraw here if needed for animations when hand is lost.
+            if(gameManager.fingerPos.x === -100) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                gameManager.draw(ctx);
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start initialization on window load
+        window.onload = () => {
+            uiManager.showScreen('screen-loading');
+            
+            // Delay init slightly to ensure UI is rendered
+            setTimeout(() => {
+                initMediaPipe();
+            }, 500);
+        };
+
+    </script>
+</body>
+</html>
